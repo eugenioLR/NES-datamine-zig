@@ -1,70 +1,12 @@
 const std = @import("std");
+const zigimg = @import("zigimg");
+const flags = @import("flags");
+const compute_resolution = @import("compute_resolution.zig");
+const pixel_array = @import("pixel_array.zig");
 
 const RomError = error{
     BadHeader,
 };
-
-fn floor_sqrt(value: usize) usize {
-    var lower: usize = 0;
-    var upper: usize = value;
-    while (lower <= upper) {
-        const middle = lower + (upper - lower) / 2;
-
-        if (middle * middle < value) {
-            lower = middle + 1;
-        } else if (middle * middle > value) {
-            upper = middle - 1;
-        } else {
-            return middle;
-        }
-    }
-
-    return upper;
-}
-
-fn all_divisors(allocator: std.mem.Allocator, value: usize) ![]usize {
-    const sqrt_value = floor_sqrt(value);
-    const loose_max_divisors = 2 * sqrt_value;
-    const divisor_list = try allocator.alloc(usize, loose_max_divisors);
-    var ndivisors: usize = 0;
-
-    for (1..sqrt_value + 1) |i| {
-        if (value % i == 0) {
-            divisor_list[ndivisors] = i;
-            ndivisors += 1;
-
-            if (i != value / i) {
-                divisor_list[ndivisors] = value / i;
-                ndivisors += 1;
-            }
-        }
-    }
-
-    return try allocator.realloc(divisor_list, ndivisors);
-}
-
-fn square_like_resolution(allocator: std.mem.Allocator, nelements: usize) ![2]usize {
-    std.debug.assert(nelements != 0);
-
-    const sqrt_n = floor_sqrt(nelements);
-    const divisors = try all_divisors(allocator, nelements);
-    defer allocator.free(divisors);
-
-    var closer_div: usize = 1;
-    var min_err: usize = std.math.maxInt(usize);
-
-    for (divisors) |curr_div| {
-        const curr_div_s = @as(isize, @intCast(curr_div));
-        const sqrt_n_s = @as(isize, @intCast(sqrt_n));
-        const curr_err = @abs(curr_div_s - sqrt_n_s);
-        if (curr_err < min_err) {
-            min_err = curr_err;
-            closer_div = curr_div;
-        }
-    }
-
-    return [2]usize{ closer_div, nelements / closer_div };
-}
 
 fn read_rom(allocator: std.mem.Allocator, rom_path: []const u8) ![]u8 {
     const rom_file = try std.fs.cwd().openFile(rom_path, .{ .mode = .read_only });
@@ -85,63 +27,27 @@ fn read_rom(allocator: std.mem.Allocator, rom_path: []const u8) ![]u8 {
     return rom_content;
 }
 
-fn apply_colormap(allocator: std.mem.Allocator, indexed_memory: []const u128, colormap: [4]u24) ![]u24 {
-    var pixel_array = try allocator.alloc(u24, 8 * 8 * indexed_memory.len);
-    for (0..indexed_memory.len) |tile_idx| {
-        const current_tile = indexed_memory[tile_idx];
-        for (0..64) |pixel_idx| {
-            const cursor = tile_idx * 64 + pixel_idx;
-            const low_shift = @as(u7, @intCast(pixel_idx));
-            const high_shift = @as(u7, @intCast(pixel_idx + 64));
-            const colormap_idx_aux = (((current_tile >> low_shift) & 0b01) | ((current_tile >> (high_shift - 1)) & 0b10));
-            const colormap_idx = @as(usize, @intCast(colormap_idx_aux));
-            pixel_array[cursor] = colormap[colormap_idx];
-        }
-    }
 
-    return pixel_array;
-}
-
-fn rearrange_pixels(allocator: std.mem.Allocator, pixel_array: []u24) ![]u24 {
-    const rearanged_pixel_array = try allocator.alloc(u24, pixel_array.len);
-    const ntiles = rearanged_pixel_array.len / 64;
-    const resolution_arr = try square_like_resolution(allocator, ntiles);
-    const ntile_w = resolution_arr[0];
-    const ntile_h = resolution_arr[1];
-    const img_w = ntile_w * 8;
-
-    for (0..ntile_h) |tile_y| {
-        for (0..ntile_w) |tile_x| {
-            const tile_idx = tile_y * ntile_w + tile_x;
-            for (0..8) |row| {
-                for (0..8) |col| {
-                    const src_idx = tile_idx * 64 + row * 8 + col;
-                    const dst_y = tile_y * 8 + row;
-                    const dst_x = tile_x * 8 + col;
-                    const dst_idx = dst_y * img_w + dst_x;
-                    rearanged_pixel_array[dst_idx] = pixel_array[src_idx];
-                }
-            }
-        }
-    }
-
-    return rearanged_pixel_array;
-}
+const Flags = struct {
+    rom_path: [] const u8,
+    out_path: [] const u8 = "tile_data.png",
+    width: ?usize,
+};
 
 pub fn main() !void {
     const allocator = std.heap.page_allocator;
 
-    const palette: [4]u24 = [4]u24{ 0x0000, 0x650018, 0xA62C00, 0xD36B00 };
-
-    const stdout_file = std.fs.File.stdout();
-    var buf: [4096]u8 = undefined;
-    var stdout_writer = stdout_file.writer(&buf);
-    const stdout = &stdout_writer.interface;
-
     const args = try std.process.argsAlloc(allocator);
     defer std.process.argsFree(allocator, args);
+    const options = flags.parse(args, "trailing", Flags, .{});
+    
+    const rom_path = options.rom_path;
+    const out_path = options.out_path;
+    // const rom_path: []const u8 = if (args.len < 2) "./roms/smb.nes" else args[1];
 
-    const rom_path: []const u8 = if (args.len < 2) "./roms/smb.nes" else args[1];
+
+    const palette: [4]u24 = [4]u24{ 0x0000, 0x650018, 0xA62C00, 0xD36B00 };
+
 
     const rom_content = try read_rom(allocator, rom_path);
     defer allocator.free(rom_content);
@@ -156,9 +62,10 @@ pub fn main() !void {
 
     std.debug.assert((size_header + size_CHR + size_PRG) == rom_content.len);
 
-    try stdout.print("ROM loaded successfully, size: {}\n", .{rom_content.len});
-    std.debug.print("PRG ROM size: {}\n", .{program_rom.len});
-    std.debug.print("CHR ROM size: {}\n", .{character_rom.len});
+    std.debug.print("ROM loaded successfully.\n", .{});
+    std.debug.print("Full ROM size: {} bytes\n", .{rom_content.len});
+    std.debug.print("PRG ROM size:  {} bytes\n", .{program_rom.len});
+    std.debug.print("CHR ROM size:  {} bytes\n", .{character_rom.len});
     std.debug.print("\n", .{});
 
     // We cast the byte array to an array of tiles with size 128 bits (2 bits x 8 rows x 8 columns)
@@ -172,12 +79,28 @@ pub fn main() !void {
     std.debug.print("Number of tiles in CHR ROM: {}\n", .{ntiles});
     std.debug.print("\n", .{});
 
-    const rgb_pixel_array = try apply_colormap(allocator, tiled_chr_rom, palette);
-
-    const rgb_image_array = try rearrange_pixels(allocator, rgb_pixel_array);
+    const resolution_arr = try compute_resolution.square_like_resolution(allocator, ntiles);
+    const tile_width = resolution_arr[0];
+    const tile_height = resolution_arr[1];
+    const rgb_pixel_array: []u24 = try pixel_array.apply_colormap(allocator, tiled_chr_rom, palette);
+    defer allocator.free(rgb_pixel_array);
+    const rgb_image_array: []u24 = try pixel_array.rearrange_pixels(allocator, rgb_pixel_array, tile_width, tile_height);
     defer allocator.free(rgb_image_array);
 
-    allocator.free(rgb_pixel_array);
-    std.debug.print("Bytes used in memory: {}\n", .{rgb_image_array.len * @sizeOf(@TypeOf(rgb_image_array))});
+    std.debug.print("Number of pixels: {}\n", .{rgb_image_array.len});
+    std.debug.print("Size taken by image data: {} bytes\n", .{rgb_image_array.len * @sizeOf(u24)});
+
+    const pixel_bytes = try pixel_array.cast_pixel_array(allocator, rgb_image_array);
+    std.debug.print("Number of bytes: {} bytes\n", .{pixel_bytes.len});
+    std.debug.print("Size taken by image data as bytes: {} bytes\n", .{pixel_bytes.len * @sizeOf(u8)});
+
+    std.debug.assert(pixel_bytes.len % 3 == 0);
+    std.debug.assert(pixel_bytes.len == tile_width * 8 * tile_height * 8 * 3);
+    var image = try zigimg.Image.fromRawPixels(allocator, tile_width * 8, tile_height * 8, pixel_bytes, .rgb24);
+    defer image.deinit(allocator);
+
+    var write_buffer: [zigimg.io.DEFAULT_BUFFER_SIZE]u8 = undefined;
+    try image.writeToFilePath(allocator, out_path, write_buffer[0..], .{ .png = .{} });
+
     // while(true) {}
 }
