@@ -27,10 +27,9 @@ fn read_rom(allocator: std.mem.Allocator, rom_path: []const u8) ![]u8 {
     return rom_content;
 }
 
-
 const Flags = struct {
-    rom_path: [] const u8,
-    out_path: [] const u8 = "tile_data.png",
+    rom_path: []const u8,
+    out_path: []const u8 = "tile_data.png",
     width: ?usize,
 };
 
@@ -40,14 +39,11 @@ pub fn main() !void {
     const args = try std.process.argsAlloc(allocator);
     defer std.process.argsFree(allocator, args);
     const options = flags.parse(args, "trailing", Flags, .{});
-    
+
     const rom_path = options.rom_path;
     const out_path = options.out_path;
-    // const rom_path: []const u8 = if (args.len < 2) "./roms/smb.nes" else args[1];
-
 
     const palette: [4]u24 = [4]u24{ 0x0000, 0x650018, 0xA62C00, 0xD36B00 };
-
 
     const rom_content = try read_rom(allocator, rom_path);
     defer allocator.free(rom_content);
@@ -87,12 +83,7 @@ pub fn main() !void {
     const rgb_image_array: []u24 = try pixel_array.rearrange_pixels(allocator, rgb_pixel_array, tile_width, tile_height);
     defer allocator.free(rgb_image_array);
 
-    std.debug.print("Number of pixels: {}\n", .{rgb_image_array.len});
-    std.debug.print("Size taken by image data: {} bytes\n", .{rgb_image_array.len * @sizeOf(u24)});
-
     const pixel_bytes = try pixel_array.cast_pixel_array(allocator, rgb_image_array);
-    std.debug.print("Number of bytes: {} bytes\n", .{pixel_bytes.len});
-    std.debug.print("Size taken by image data as bytes: {} bytes\n", .{pixel_bytes.len * @sizeOf(u8)});
 
     std.debug.assert(pixel_bytes.len % 3 == 0);
     std.debug.assert(pixel_bytes.len == tile_width * 8 * tile_height * 8 * 3);
@@ -102,5 +93,5 @@ pub fn main() !void {
     var write_buffer: [zigimg.io.DEFAULT_BUFFER_SIZE]u8 = undefined;
     try image.writeToFilePath(allocator, out_path, write_buffer[0..], .{ .png = .{} });
 
-    // while(true) {}
+    std.debug.print("Succesfully wrote tile data to file \"{s}\".\n", .{out_path});
 }

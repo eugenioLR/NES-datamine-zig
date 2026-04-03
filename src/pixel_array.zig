@@ -27,7 +27,6 @@ pub fn rearrange_pixels(allocator: std.mem.Allocator, pixel_array: []u24, width:
 
     for (0..ntile_h) |tile_y| {
         for (0..ntile_w) |tile_x| {
-            // The tile map is flipped
             const tile_idx = tile_y * ntile_w + tile_x;
             for (0..8) |row| {
                 for (0..8) |col| {
@@ -58,4 +57,3 @@ pub fn cast_pixel_array(allocator: std.mem.Allocator, pixel_array: []u24) ![]u8 
 
     return new_array;
 }
-
